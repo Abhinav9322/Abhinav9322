@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Document Chatbot</title>
+  <style>
+    :root {
+      --bg: #f5efe2;
+      --panel: rgba(255, 252, 246, 0.92);
+      --ink: #1f2937;
+      --muted: #5b6472;
+      --accent: #b45309;
+      --line: rgba(31, 41, 55, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      background:
+        radial-gradient(circle at top left, rgba(253, 230, 138, 0.9), transparent 34%),
+        radial-gradient(circle at bottom right, rgba(251, 191, 36, 0.35), transparent 28%),
+        linear-gradient(135deg, #fff9ed 0%, #f0e3ca 100%);
+      color: var(--ink);
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .shell {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    .hero, .panel {
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow: 0 18px 40px rgba(31, 41, 55, 0.08);
+    }
+    .hero { padding: 28px; }
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(2rem, 4vw, 3.4rem);
+      line-height: 1;
+      letter-spacing: -0.03em;
+    }
+    p { margin: 0; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 16px;
+    }
+    .panel { padding: 20px; }
+    label {
+      display: block;
+      margin: 12px 0 6px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    input, textarea, button {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      padding: 12px 14px;
+      font: inherit;
+    }
+    textarea {
+      min-height: 110px;
+      resize: vertical;
+    }
+    button {
+      background: linear-gradient(135deg, #b45309, #d97706);
+      color: white;
+      border: none;
+      cursor: pointer;
+      font-weight: 700;
+      margin-top: 12px;
+    }
+    button.secondary {
+      background: white;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+    .chat {
+      display: grid;
+      gap: 12px;
+      min-height: 480px;
+      align-content: start;
+    }
+    .bubble {
+      border-radius: 18px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      white-space: pre-wrap;
+    }
+    .bubble.user { background: #fff8eb; }
+    .bubble.assistant { background: #ffffff; }
+    .meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .status {
+      color: var(--muted);
+      min-height: 24px;
+      font-size: 0.9rem;
+    }
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <section class="hero">
+      <h1>Document-only real-time chatbot</h1>
+      <p>Seed user: <strong>demo@example.com</strong> / <strong>ChangeMe123!</strong>. Ask only about the files stored under <code>storage/docs</code>.</p>
+    </section>
+
+    <section class="grid">
+      <div class="panel">
+        <label for="username">Username</label>
+        <input id="username" value="demo@example.com" />
+        <label for="password">Password</label>
+        <input id="password" type="password" value="ChangeMe123!" />
+        <button id="loginBtn">Login</button>
+        <button id="reindexBtn" class="secondary">Reindex Docs</button>
+        <div class="status" id="authStatus"></div>
+
+        <label for="question">Question</label>
+        <textarea id="question" placeholder="Ask about the sample paracetamol PDF or slides..."></textarea>
+        <button id="askBtn">Send via WebSocket</button>
+        <div class="status" id="chatStatus"></div>
+      </div>
+
+      <div class="panel">
+        <div id="chat" class="chat"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const authStatus = document.getElementById("authStatus");
+    const chatStatus = document.getElementById("chatStatus");
+    const chat = document.getElementById("chat");
+    const loginBtn = document.getElementById("loginBtn");
+    const askBtn = document.getElementById("askBtn");
+    const reindexBtn = document.getElementById("reindexBtn");
+    const questionInput = document.getElementById("question");
+
+    let token = "";
+    let socket = null;
+    let currentAssistantBubble = null;
+
+    function addBubble(role, text) {
+      const bubble = document.createElement("div");
+      bubble.className = `bubble ${role}`;
+      bubble.textContent = text;
+      chat.appendChild(bubble);
+      chat.scrollTop = chat.scrollHeight;
+      return bubble;
+    }
+
+    function addMeta(text) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = text;
+      chat.appendChild(meta);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function addSystemMessage(text) {
+      addMeta(`System: ${text}`);
+      chatStatus.textContent = text;
+    }
+
+    async function login() {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("username").value,
+          password: document.getElementById("password").value
+        })
+      });
+
+      if (!response.ok) {
+        authStatus.textContent = "Login failed.";
+        return;
+      }
+
+      const data = await response.json();
+      token = data.access_token;
+      authStatus.textContent = "Authenticated. Opening WebSocket...";
+      connectSocket();
+    }
+
+    function connectSocket() {
+      if (!token) {
+        authStatus.textContent = "Please login first.";
+        return;
+      }
+
+      const protocol = location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(`${protocol}://${location.host}/ws/chat?token=${token}`);
+
+      socket.onopen = () => {
+        authStatus.textContent = "WebSocket connected.";
+      };
+
+      socket.onmessage = (event) => {
+        const payload = JSON.parse(event.data);
+        if (payload.type === "typing") {
+          chatStatus.textContent = payload.value ? "Assistant is typing..." : "";
+        }
+        if (payload.type === "delta") {
+          if (!currentAssistantBubble) {
+            currentAssistantBubble = addBubble("assistant", "");
+          }
+          currentAssistantBubble.textContent += payload.content;
+        }
+        if (payload.type === "final") {
+          if (!currentAssistantBubble) {
+            currentAssistantBubble = addBubble("assistant", payload.content || "");
+          } else {
+            currentAssistantBubble.textContent = payload.content || currentAssistantBubble.textContent;
+          }
+          if (payload.citations?.length) {
+            addMeta(payload.citations.map(item => `${item.source} (${item.location})`).join(" | "));
+          }
+          if (payload.latency_ms !== undefined) {
+            addMeta(`Latency: ${payload.latency_ms} ms`);
+          }
+          currentAssistantBubble = null;
+        }
+        if (payload.type === "error") {
+          addSystemMessage(payload.message);
+          currentAssistantBubble = null;
+        }
+      };
+
+      socket.onclose = () => {
+        authStatus.textContent = "WebSocket disconnected.";
+      };
+    }
+
+    loginBtn.addEventListener("click", login);
+
+    askBtn.addEventListener("click", () => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        chatStatus.textContent = "WebSocket is not connected.";
+        return;
+      }
+      const question = questionInput.value.trim();
+      if (!question) {
+        chatStatus.textContent = "Enter a question first.";
+        return;
+      }
+      addBubble("user", question);
+      socket.send(JSON.stringify({ type: "question", question }));
+      questionInput.value = "";
+      currentAssistantBubble = null;
+    });
+
+    reindexBtn.addEventListener("click", async () => {
+      if (!token) {
+        authStatus.textContent = "Login before reindexing.";
+        return;
+      }
+      const response = await fetch("/api/documents/reindex", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      const data = await response.json();
+      authStatus.textContent = data.message || "Reindex request sent.";
+    });
+  </script>
+</body>
+</html>
