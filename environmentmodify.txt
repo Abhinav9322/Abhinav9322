@@ -1,0 +1,15 @@
+JWT_SECRET_KEY=replace-this-with-a-strong-secret
+REDIS_URL=redis://localhost:6379/0
+LLM_PROVIDER=extractive
+LLM_MODEL=gpt-4.1-mini
+OPENAI_API_KEY=""
+OPENAI_BASE_URL=https://api.openai.com/v1
+EMBEDDING_PROVIDER=keyword
+# EMBEDDING_PROVIDER=openai
+# LLM_PROVIDER=openai
+# TASK_DISPATCH_MODE=celery
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+TASK_DISPATCH_MODE=background
+CORS_ORIGINS=http://localhost:8000,http://127.0.0.1:8000
+SEED_USERS_JSON=[{"user_id":"demo-user","username":"demo@example.com","password":"ChangeMe123!","tenant_id":"default"}]
+
